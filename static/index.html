@@ -199,5 +199,7 @@ $('lesson').onchange=showLesson;showLesson();
 $('lload').onclick=()=>{const l=LESSONS[$('lesson').value];
  if(ws.getAllBlocks().length&&!confirm('Replace the blocks on the screen with this lesson?'))return;
  ws.clear();Blockly.serialization.workspaces.load({blocks:{languageVersion:0,blocks:[Object.assign({x:20,y:20},seq(JSON.parse(JSON.stringify(l.b))))]}},ws)};
-ports();
+const qL=new URLSearchParams(location.search).get('lesson');
+if(qL!==null&&LESSONS[+qL]){$('lesson').value=+qL;showLesson();Blockly.serialization.workspaces.load({blocks:{languageVersion:0,blocks:[Object.assign({x:20,y:20},seq(JSON.parse(JSON.stringify(LESSONS[+qL].b))))]}},ws)}
+ports().catch(()=>{});
 </script></body></html>
