@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>mBot Studio</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<script src="blockly_compressed.js"></script>
+<script src="blocks_compressed.js"></script>
+<script src="javascript_compressed.js"></script>
+<script src="msg/en.js"></script>
+<style>
+html,body{margin:0;height:100%;font-family:system-ui,sans-serif;background:#f4f6fa}
+#bar{display:flex;gap:8px;align-items:center;padding:8px 12px;background:#1e3a5f;color:#fff;flex-wrap:wrap}
+#bar b{font-size:18px;margin-right:12px}
+button,select{font-size:15px;padding:7px 14px;border-radius:6px;border:0;cursor:pointer}
+#run{background:#2e9e4f;color:#fff}#stop{background:#d93b3b;color:#fff}
+#status{margin-left:auto;font-size:14px}
+#main{display:flex;height:calc(100% - 52px)}
+#blocks{flex:1}
+#side{overflow:auto;width:280px;background:#fff;border-left:1px solid #ccd;display:flex;flex-direction:column;padding:8px;gap:8px;box-sizing:border-box}
+#log{flex:1;background:#101820;color:#9ef0b0;font:13px monospace;padding:6px;overflow:auto;white-space:pre-wrap;border-radius:6px}
+.row{display:flex;gap:6px}.row button{flex:1}
+</style></head><body>
+<div id="bar"><b>🤖 mBot Studio</b>
+ <select id="port"></select><button id="refresh">↻</button><button id="conn">Connect</button>
+ <button id="run">▶ Run</button><button id="stop">■ Stop</button>
+ <button id="up" style="background:#7b3fb8;color:#fff" title="Send the program to the robot so it runs without the PC">⬆ Upload to robot</button><button id="restore" title="Put the robot back in PC-control mode">↩ Restore live mode</button>
+ <button id="new">New</button><button id="save">Save</button><button id="load">Load</button>
+ <span id="status">Not connected</span></div>
+<div id="main"><div id="blocks"></div>
+<div id="side"><b>📚 Lessons</b>
+ <select id="lesson"></select>
+ <div id="ltext" style="font-size:13px;line-height:1.4;background:#fff8e1;border-radius:6px;padding:6px"></div>
+ <button id="lload" style="background:#1e3a5f;color:#fff">Load this lesson</button>
+ <b>Test the robot</b>
+ <div class="row"><button onclick="drv(120,120)">▲</button></div>
+ <div class="row"><button onclick="drv(-100,100)">◀</button><button onclick="drv(0,0)">■</button><button onclick="drv(100,-100)">▶</button></div>
+ <div class="row"><button onclick="drv(-120,-120)">▼</button></div>
+ <b>Sensors</b>
+ <div class="row"><button onclick="sense('distance')">Distance</button><button onclick="sense('line')">Line</button><button onclick="sense('light')">Light</button></div>
+ <b>Log</b><div id="log"></div></div></div>
+<input type="file" id="file" accept=".json" style="display:none">
+<script>
+const C=10, J=Blockly.JavaScript;
+function def(type,msg,args,extra){Blockly.Blocks[type]={init(){this.jsonInit(Object.assign({type,message0:msg,args0:args,colour:extra.c,previousStatement:extra.v?undefined:null,nextStatement:extra.v?undefined:null,output:extra.v?extra.v:undefined,tooltip:extra.t||''}))}}}
+const num=(n,d)=>({type:'field_number',name:n,value:d});
+const inp=(n,d)=>({type:'input_value',name:n,check:'Number'});
+def('mb_move','move %1 at speed %2',[{type:'field_dropdown',name:'D',options:[['forward','F'],['backward','B'],['turn left','L'],['turn right','R']]},num('S',100)],{c:210});
+def('mb_wheels','left wheel %1 right wheel %2',[num('L',100),num('R',100)],{c:210,t:'-255 to 255'});
+def('mb_stop','stop motors',[],{c:210});
+def('mb_wait','wait %1 seconds',[num('T',1)],{c:40});
+def('mb_led','LED %1 color %2',[{type:'field_dropdown',name:'I',options:[['both','0'],['left','1'],['right','2']]},{type:'field_colour',name:'C',colour:'#ff0000'}],{c:290});
+def('mb_ledoff','LEDs off',[],{c:290});
+def('mb_buzz','play note %1 for %2 s',[{type:'field_dropdown',name:'N',options:[['C4','262'],['D4','294'],['E4','330'],['F4','349'],['G4','392'],['A4','440'],['B4','494'],['C5','523']]},num('T',0.3)],{c:330});
+def('mb_say','show %1 in log',[{type:'input_value',name:'X'}],{c:160});
+def('mb_dist','distance (cm)',[],{c:190,v:'Number'});
+def('mb_line','line sensor',[],{c:190,v:'Number',t:'0=both on line,1=right on white,2=left on white,3=both on white (raw)'});
+def('mb_light','light level',[],{c:190,v:'Number'});
+def('mb_forever','forever %1 %2',[{type:'input_dummy'},{type:'input_statement',name:'B'}],{c:120});
+Blockly.Blocks.mb_forever.init=function(){this.appendDummyInput().appendField('forever');this.appendStatementInput('B');this.setColour(120);this.setPreviousStatement(true);};
+const hex=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16));
+J.forBlock.mb_move=b=>{const s=b.getFieldValue('S'),d=b.getFieldValue('D');
+ const m={F:[s,s],B:[-s,-s],L:[-s,s],R:[s,-s]}[d];return`await mb.drive(${m[0]},${m[1]});\n`};
+J.forBlock.mb_wheels=b=>`await mb.drive(${b.getFieldValue('L')},${b.getFieldValue('R')});\n`;
+J.forBlock.mb_stop=()=>`await mb.drive(0,0);\n`;
+J.forBlock.mb_wait=b=>`await mb.wait(${b.getFieldValue('T')});\n`;
+J.forBlock.mb_led=b=>{const c=hex(b.getFieldValue('C'));return`await mb.led(${b.getFieldValue('I')},${c});\n`};
+J.forBlock.mb_ledoff=()=>`await mb.led(0,0,0,0);\n`;
+J.forBlock.mb_buzz=b=>`await mb.buzz(${b.getFieldValue('N')},${b.getFieldValue('T')});\n`;
+J.forBlock.mb_say=b=>`mb.log(${J.valueToCode(b,'X',J.ORDER_NONE)||"''"});\n`;
+J.forBlock.mb_dist=()=>['(await mb.sense("distance"))',J.ORDER_ATOMIC];
+J.forBlock.mb_line=()=>['(await mb.sense("line"))',J.ORDER_ATOMIC];
+J.forBlock.mb_light=()=>['(await mb.sense("light"))',J.ORDER_ATOMIC];
+J.forBlock.mb_forever=b=>`while(true){\nmb.check();await mb.wait(0.02);\n${J.statementToCode(b,'B')}}\n`;
+J.INFINITE_LOOP_TRAP='mb.check();\n';
+const cat=(n,c,t)=>`<category name="${n}" colour="${c}">${t.map(x=>`<block type="${x}"></block>`).join('')}</category>`;
+const toolbox=`<xml>${cat('Motion',210,['mb_move','mb_wheels','mb_stop'])}${cat('Lights & Sound',290,['mb_led','mb_ledoff','mb_buzz'])}${cat('Sensors',190,['mb_dist','mb_line','mb_light'])}
+<category name="Control" colour="120"><block type="mb_wait"></block><block type="mb_forever"></block><block type="controls_repeat_ext"><value name="TIMES"><shadow type="math_number"><field name="NUM">4</field></shadow></value></block><block type="controls_whileUntil"></block><block type="controls_if"></block><block type="controls_if"><mutation else="1"></mutation></block></category>
+<category name="Logic" colour="210"><block type="logic_compare"></block><block type="logic_operation"></block><block type="logic_boolean"></block></category>
+<category name="Math" colour="230"><block type="math_number"></block><block type="math_arithmetic"></block><block type="math_random_int"></block></category>
+<category name="Text" colour="160"><block type="text"></block><block type="mb_say"></block></category>
+<category name="Variables" colour="330" custom="VARIABLE"></category></xml>`;
+const ws=Blockly.inject('blocks',{toolbox,grid:{spacing:25,length:3,colour:'#ddd',snap:true},zoom:{controls:true,startScale:1.0}});
+try{const s=localStorage.getItem('mbot');if(s)Blockly.serialization.workspaces.load(JSON.parse(s),ws)}catch(e){}
+ws.addChangeListener(()=>{try{localStorage.setItem('mbot',JSON.stringify(Blockly.serialization.workspaces.save(ws)))}catch(e){}});
+
+const $=id=>document.getElementById(id);
+const log=t=>{$('log').textContent+=t+'\n';$('log').scrollTop=1e9};
+const api=async o=>{const r=await fetch('/api',{method:'POST',body:JSON.stringify(o)});const j=await r.json();if(j.error)throw new Error(j.error);return j};
+fetch;const post=api;
+// server accepts POST on any path
+let stopped=false,running=false,connected=false;
+const mb={
+ drive:(l,r)=>api({c:'drive',l,r}), led:(i,r,g,b)=>api({c:'led',i,r,g,b}),
+ buzz:async(hz,s)=>{await api({c:'buzzer',hz,ms:s*1000});await mb.wait(s)},
+ sense:async k=>(await api({c:k})).v, log, check(){if(stopped)throw'stop'},
+ wait:async s=>{const e=Date.now()+s*1000;while(Date.now()<e){if(stopped)throw'stop';await new Promise(r=>setTimeout(r,Math.min(50,e-Date.now()+1)))}}
+};
+async function drv(l,r){try{await api({c:'drive',l,r});if(l||r)setTimeout(()=>api({c:'stop'}),600)}catch(e){log('! '+e.message)}}
+async function sense(k){try{log(k+': '+(await api({c:k})).v)}catch(e){log('! '+e.message)}}
+async function ports(){const j=await api({c:'ports'});$('port').innerHTML=j.ports.map(p=>`<option>${p}</option>`).join('')||'<option value="">no robot found</option>';setConn(j.connected)}
+function setConn(c){connected=c;$('conn').textContent=c?'Disconnect':'Connect';$('status').textContent=c?'Connected ✔':'Not connected'}
+$('refresh').onclick=ports;
+$('conn').onclick=async()=>{try{if(connected){await api({c:'disconnect'});setConn(false)}else{$('status').textContent='Connecting…';await api({c:'connect',port:$('port').value});setConn(true);log('connected')}}catch(e){log('! '+e.message);setConn(false)}};
+$('run').onclick=async()=>{if(running)return;if(!connected){log('Connect the robot first');return}
+ stopped=false;running=true;$('status').textContent='Running…';
+ try{const code=J.workspaceToCode(ws);await new (Object.getPrototypeOf(async function(){}).constructor)('mb',code)(mb);log('done')}
+ catch(e){if(e!=='stop')log('! '+(e.message||e))}
+ try{await api({c:'stop'})}catch(e){}running=false;setConn(connected)};
+$('stop').onclick=async()=>{stopped=true;try{await api({c:'stop'})}catch(e){}};
+$('save').onclick=()=>{const n=prompt('Name your program:','my-robot-program');if(n===null)return;const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(Blockly.serialization.workspaces.save(ws))]));a.download=(n.trim()||'my-robot-program')+'.json';a.click()};
+$('new').onclick=()=>{if(ws.getAllBlocks().length){if(confirm('Save your current program first?\nOK = save it, Cancel = don\'t save'))$('save').click();if(!confirm('Start a new empty program? The page will be cleared.'))return}ws.clear();log('new program')};
+$('load').onclick=()=>$('file').click();
+$('file').onchange=async e=>{const t=await e.target.files[0].text();Blockly.serialization.workspaces.load(JSON.parse(t),ws)};
+// ---------- Upload to robot (blocks -> Arduino C++) ----------
+function toArduino(){
+ const f=J.forBlock, keep=Object.assign({},f), trap=J.INFINITE_LOOP_TRAP; J.INFINITE_LOOP_TRAP=null;
+ const ms=t=>Math.round(Number(t)*1000), v=(b,n)=>J.valueToCode(b,n,J.ORDER_NONE)||'0';
+ try{
+  f.mb_move=b=>{const s=b.getFieldValue('S'),m={F:[s,s],B:[-s,-s],L:[-s,s],R:[s,-s]}[b.getFieldValue('D')];return`drive(${m[0]},${m[1]});\n`};
+  f.mb_wheels=b=>`drive(${b.getFieldValue('L')},${b.getFieldValue('R')});\n`;
+  f.mb_stop=()=>`drive(0,0);\n`;
+  f.mb_wait=b=>`delay(${ms(b.getFieldValue('T'))});\n`;
+  f.mb_led=b=>`setLed(${b.getFieldValue('I')},${hex(b.getFieldValue('C'))});\n`;
+  f.mb_ledoff=()=>`setLed(0,0,0,0);\n`;
+  f.mb_buzz=b=>{const t=ms(b.getFieldValue('T'));return`buzzer.tone(${b.getFieldValue('N')},${t});\n`};
+  f.mb_say=b=>`Serial.println(${v(b,'X')});\n`;
+  f.mb_dist=()=>['ultrasonic.distanceCm()',J.ORDER_FUNCTION_CALL];
+  f.mb_line=()=>['linefollower.readSensors()',J.ORDER_FUNCTION_CALL];
+  f.mb_light=()=>['lightsensor.read()',J.ORDER_FUNCTION_CALL];
+  f.mb_forever=b=>`while(true){\n${J.statementToCode(b,'B')}}\n`;
+  f.text=b=>['"'+b.getFieldValue('TEXT').replace(/["\\]/g,'')+'"',J.ORDER_ATOMIC];
+  f.math_random_int=b=>[`random(${v(b,'FROM')},${v(b,'TO')}+1)`,J.ORDER_FUNCTION_CALL];
+  f.math_arithmetic=b=>b.getFieldValue('OP')==='POWER'?[`pow(${v(b,'A')},${v(b,'B')})`,J.ORDER_FUNCTION_CALL]:keep.math_arithmetic(b);
+  let code=J.workspaceToCode(ws);
+  code=code.replace(/^var ([^;]*);/m,(m,l)=>'float '+l.split(',').map(s=>s.trim()+' = 0').join(', ')+';');
+  if(/function |Math\.|await /.test(code))throw new Error('This program uses a block that cannot be uploaded yet');
+  return `#include <MeMCore.h>
+#define var float
+MeDCMotor motor1(M1), motor2(M2);
+MeRGBLed rgb(7, 2);
+MeBuzzer buzzer;
+MeUltrasonicSensor ultrasonic(PORT_3);
+MeLineFollower linefollower(PORT_2);
+MeLightSensor lightsensor(PORT_6);
+void drive(int l, int r){ motor1.run(-l); motor2.run(r); }
+void setLed(int i, int r, int g, int b){ rgb.setColor(i, r, g, b); rgb.show(); }
+void setup(){
+  Serial.begin(115200);
+  setLed(0,0,0,40);                       // blue = waiting for the button
+  while(analogRead(A7) > 10){ delay(20); }
+  setLed(0,0,0,0); delay(300);
+${code}
+  drive(0,0);
+}
+void loop(){}
+`;
+ } finally{Object.assign(f,keep);J.INFINITE_LOOP_TRAP=trap}
+}
+let busy=false;
+async function flash(kind){
+ if(busy||running)return;
+ let body={c:kind,port:$('port').value};
+ if(kind==='upload'){try{body.code=toArduino()}catch(e){log('! '+e.message);return}
+  if(!confirm('Upload this program to the robot?\n\nThe robot will then run it by itself: press the button on the robot to start. Live mode stops working until you click "Restore live mode".'))return}
+ else if(!confirm('Put the robot back in PC-control (live) mode?'))return;
+ busy=true;$('status').textContent='Working… do not unplug';
+ log(kind==='upload'?'Compiling and uploading… (about 1 minute)':'Restoring live mode… (about 15 seconds)');
+ try{await api({c:'disconnect'})}catch(e){}setConn(false);
+ try{const r=await api(body);log(r.log)}catch(e){log('! '+e.message)}
+ busy=false;setConn(false);
+}
+$('up').onclick=()=>flash('upload');$('restore').onclick=()=>flash('restore');
+// ---------- Lessons ----------
+const seq=a=>{for(let i=a.length-2;i>=0;i--)a[i].next={block:a[i+1]};return a[0]};
+const LED=(c,i='0')=>({type:'mb_led',fields:{I:i,C:c}}), OFF=()=>({type:'mb_ledoff'}),
+ BEEP=(n,t=0.3)=>({type:'mb_buzz',fields:{N:n,T:t}}), MV=(d,s=100)=>({type:'mb_move',fields:{D:d,S:s}}),
+ WAIT=t=>({type:'mb_wait',fields:{T:t}}), STOP=()=>({type:'mb_stop'}),
+ NUM=n=>({block:{type:'math_number',fields:{NUM:n}}}),
+ REP=(n,body)=>({type:'controls_repeat_ext',inputs:{TIMES:{block:{type:'math_number',fields:{NUM:n}}},DO:{block:seq(body)}}}),
+ FOREVER=body=>({type:'mb_forever',inputs:{B:{block:seq(body)}}}),
+ IFELSE=(sensor,op,n,yes,no)=>({type:'controls_if',extraState:{hasElse:true},inputs:{
+  IF0:{block:{type:'logic_compare',fields:{OP:op},inputs:{A:{block:{type:sensor}},B:NUM(n)}}},
+  DO0:{block:seq(yes)},ELSE:{block:seq(no)}}});
+const LESSONS=[
+{t:'1. Hello, robot!',x:'Make the robot say hello with a light and a sound. Press Run. <br><b>Try this:</b> change the colour, or add more beeps with different notes.',
+ b:[LED('#00ff00'),BEEP('523',0.4),WAIT(1),LED('#ff0000'),BEEP('392',0.4),WAIT(1),OFF()]},
+{t:'2. Wheels dance (wheels on stand!)',x:'The robot moves forward, backward and spins. The <b>repeat</b> block does it again and again. <br><b>Try this:</b> change how many times it repeats, or change the speed.',
+ b:[REP(3,[MV('F',120),WAIT(1),MV('B',120),WAIT(1),MV('L',120),WAIT(1),MV('R',120),WAIT(1)]),STOP()]},
+{t:'3. Rainbow lights',x:'A loop that changes the light colour. <br><b>Try this:</b> add more colours, or make it blink faster by reducing the wait time.',
+ b:[REP(5,[LED('#ff0000'),WAIT(0.5),LED('#ffff00'),WAIT(0.5),LED('#00ff00'),WAIT(0.5),LED('#0000ff'),WAIT(0.5)]),OFF()]},
+{t:'4. Obstacle alarm',x:'Hold your hand in front of the robot\'s eyes. If it is closer than 15 cm the lights go red and it beeps; otherwise green. Press Stop to end. <br><b>Try this:</b> change 15 to another number.',
+ b:[FOREVER([IFELSE('mb_dist','LT',15,[LED('#ff0000'),BEEP('523',0.15)],[LED('#00ff00')])])]},
+{t:'5. Light meter',x:'Cover the robot\'s light sensor with your hand (on the board). Dark makes the lights red, bright makes them green. <br><b>Try this:</b> change the number 200 using the <b>Light</b> button in the test panel to see its normal value.',
+ b:[FOREVER([IFELSE('mb_light','LT',200,[LED('#ff0000')],[LED('#00ff00')])])]},
+{t:'6. Stop before the wall (put robot on floor)',x:'The robot drives forward until something is closer than 15 cm, then stops and beeps. Put it on the floor with space in front. Press Stop anytime. <br><b>Try this:</b> make it turn away instead of stopping.',
+ b:[FOREVER([IFELSE('mb_dist','LT',15,[STOP(),LED('#ff0000'),BEEP('440',0.3)],[MV('F',100),LED('#00ff00')])])]}
+];
+$('lesson').innerHTML=LESSONS.map((l,i)=>`<option value="${i}">${l.t}</option>`).join('');
+const showLesson=()=>{$('ltext').innerHTML=LESSONS[$('lesson').value].x};
+$('lesson').onchange=showLesson;showLesson();
+$('lload').onclick=()=>{const l=LESSONS[$('lesson').value];
+ if(ws.getAllBlocks().length&&!confirm('Replace the blocks on the screen with this lesson?'))return;
+ ws.clear();Blockly.serialization.workspaces.load({blocks:{languageVersion:0,blocks:[Object.assign({x:20,y:20},seq(JSON.parse(JSON.stringify(l.b))))]}},ws)};
+ports();
+</script></body></html>
